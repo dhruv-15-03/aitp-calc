@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Endurance Training Zone &amp; Race Pace Calculator - for aitrainingplan.app</title>
+<meta name="description" content="Karvonen heart-rate zones + Riegel race-time predictor for endurance athletes. A tiny build for aitrainingplan.app." />
+<style>
+  :root{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#e6edf3;--mut:#8b949e;--acc:#3fb950;--acc2:#58a6ff}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink);line-height:1.5}
+  .wrap{max-width:680px;margin:0 auto;padding:28px 18px 60px}
+  h1{font-size:1.5rem;margin:0 0 4px}
+  .sub{color:var(--mut);font-size:.9rem;margin:0 0 24px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin:0 0 20px}
+  h2{font-size:1.05rem;margin:0 0 14px}
+  label{display:block;font-size:.85rem;color:var(--mut);margin:10px 0 4px}
+  input,select{width:100%;padding:10px;border-radius:8px;border:1px solid var(--line);background:#0d1117;color:var(--ink);font-size:1rem}
+  .row{display:flex;gap:12px}.row>div{flex:1}
+  button{margin-top:16px;width:100%;padding:12px;border:0;border-radius:8px;background:var(--acc);color:#03130a;font-weight:700;font-size:1rem;cursor:pointer}
+  button:hover{filter:brightness(1.08)}
+  table{width:100%;border-collapse:collapse;margin-top:16px;font-size:.92rem}
+  th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line)}
+  th{color:var(--mut);font-weight:600}
+  .z{font-weight:700}.z1{color:#8b949e}.z2{color:#58a6ff}.z3{color:#3fb950}.z4{color:#d29922}.z5{color:#f85149}
+  .out{margin-top:14px;font-size:1.05rem}
+  .out b{color:var(--acc2)}
+  .note{font-size:.78rem;color:var(--mut);margin-top:10px}
+  footer{color:var(--mut);font-size:.8rem;text-align:center;margin-top:30px}
+  a{color:var(--acc2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Endurance Training Zone &amp; Race Pace Calculator</h1>
+  <p class="sub">A tiny, dependency-free tool for <b>aitrainingplan.app</b> athletes: real HR zones (Karvonen) + a race-time predictor (Riegel).</p>
+
+  <div class="card">
+    <h2>1 &middot; Heart-rate zones (Karvonen / HR-reserve)</h2>
+    <div class="row">
+      <div>
+        <label>Age (years)</label>
+        <input id="age" type="number" value="22" min="10" max="90" />
+      </div>
+      <div>
+        <label>Resting HR (bpm)</label>
+        <input id="rest" type="number" value="60" min="30" max="120" />
+      </div>
+    </div>
+    <label>Max HR (bpm) &mdash; leave blank to estimate (Tanaka: 208 &minus; 0.7&middot;age)</label>
+    <input id="max" type="number" placeholder="auto-estimate" />
+    <button onclick="zones()">Calculate zones</button>
+    <table id="zt" hidden>
+      <thead><tr><th>Zone</th><th>Focus</th><th>Target BPM</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="note">Uses HR-reserve (HRmax &minus; HRrest), not raw %HRmax &mdash; so a fit athlete with a low resting HR gets zones tuned to their conditioning, not a generic chart.</p>
+  </div>
+
+  <div class="card">
+    <h2>2 &middot; Race-time predictor (Riegel)</h2>
+    <label>A recent race &mdash; distance (km)</label>
+    <input id="d1" type="number" value="5" step="0.1" />
+    <div class="row">
+      <div><label>&hellip;time &mdash; min</label><input id="m1" type="number" value="25" /></div>
+      <div><label>&hellip;time &mdash; sec</label><input id="s1" type="number" value="0" /></div>
+    </div>
+    <label>Predict for distance (km)</label>
+    <select id="d2">
+      <option value="5">5 km</option>
+      <option value="10" selected>10 km</option>
+      <option value="21.0975">Half marathon</option>
+      <option value="42.195">Marathon</option>
+    </select>
+    <button onclick="predict()">Predict</button>
+    <div class="out" id="po" hidden></div>
+    <p class="note">Riegel: T2 = T1 &middot; (D2/D1)^1.06. The 1.06 fatigue exponent is why a marathon isn't just 8&times; your 5k.</p>
+  </div>
+
+  <footer>Built by <a href="https://github.com/dhruv-15-03">dhruv-15-03</a> &middot; <a href="https://dhruvrastogi.me">dhruvrastogi.me</a> &middot; vanilla HTML/JS, no build step, no dependencies.</footer>
+</div>
+
+<script>
+const ZONES = [
+  {n:1,f:"Recovery",lo:.50,hi:.60,c:"z1"},
+  {n:2,f:"Endurance / base",lo:.60,hi:.70,c:"z2"},
+  {n:3,f:"Tempo / aerobic",lo:.70,hi:.80,c:"z3"},
+  {n:4,f:"Threshold",lo:.80,hi:.90,c:"z4"},
+  {n:5,f:"VO2max",lo:.90,hi:1.00,c:"z5"},
+];
+function zones(){
+  const age=+document.getElementById('age').value;
+  const rest=+document.getElementById('rest').value;
+  let max=parseFloat(document.getElementById('max').value);
+  if(!max || isNaN(max)) max=Math.round(208-0.7*age); // Tanaka, more accurate than 220-age
+  const hrr=max-rest;
+  const tb=document.querySelector('#zt tbody'); tb.innerHTML='';
+  ZONES.forEach(z=>{
+    const lo=Math.round(hrr*z.lo+rest), hi=Math.round(hrr*z.hi+rest);
+    tb.innerHTML+=`<tr><td class="z ${z.c}">Z${z.n}</td><td>${z.f}</td><td>${lo}-${hi}</td></tr>`;
+  });
+  document.getElementById('zt').hidden=false;
+}
+function predict(){
+  const d1=+document.getElementById('d1').value;
+  const t1=(+document.getElementById('m1').value)*60+(+document.getElementById('s1').value);
+  const d2=+document.getElementById('d2').value;
+  if(!d1||!t1){return}
+  const t2=t1*Math.pow(d2/d1,1.06);
+  const pace=t2/d2; // sec per km
+  const fmt=s=>{s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),ss=s%60;
+    return (h?h+':':'')+String(m).padStart(h?2:1,'0')+':'+String(ss).padStart(2,'0')};
+  document.getElementById('po').hidden=false;
+  document.getElementById('po').innerHTML=
+    `Predicted <b>${(+d2).toFixed(d2%1?4:0).replace(/\.?0+$/,'')} km</b>: `+
+    `<b>${fmt(t2)}</b> &nbsp;&middot;&nbsp; pace <b>${fmt(pace)}/km</b>`;
+}
+zones();predict();
+</script>
+</body>
+</html>
